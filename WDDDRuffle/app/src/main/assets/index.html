@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>全屏沉浸版 + 虚拟手柄 (自动换行版)</title>
+    <!-- <script src="https://unpkg.com/@ruffle-rs/ruffle"></script> -->
+    <script src="ruffle.js"></script>
+
+    <style>
+        /* --- 基础页面样式 --- */
+        body { 
+            margin: 0; background: #000; overflow: hidden; 
+            width: 100vw; height: 100vh; 
+            display: flex; justify-content: center; align-items: center; 
+            font-family: "Microsoft YaHei", sans-serif;
+            user-select: none; -webkit-user-select: none;
+        }
+        #game-container {
+            width: 100%; height: 100%; display: flex; 
+            justify-content: center; align-items: center; 
+            color: #555; font-size: 14px;
+        }
+        #file-input { display: none; }
+        .intro-text { text-align: center; color: #888; pointer-events: none; }
+
+        /* --- 菜单触发按钮 (左侧悬浮) --- */
+        #btn-menu-ctrl {
+            position: fixed; 
+            z-index: 10001;
+            background: #2b2b2b !important; 
+            border: 1px solid rgba(255,255,255,0.15) !important;
+            border-radius: 8px;
+            color: #ddd;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.6);
+            transform: translate(-50%, -50%);
+            transition: opacity 0.3s ease, background 0.2s, transform 0.1s; 
+            font-size: 13px;
+            font-weight: bold;
+        }
+
+        /* 👻 幽灵模式 */
+        #btn-menu-ctrl.is-ghost {
+            opacity: 0.02 !important; 
+            pointer-events: auto !important; 
+            border: none !important;
+            box-shadow: none !important;
+        }
+        #btn-menu-ctrl.is-ghost:active {
+            opacity: 0.5 !important;
+            background: rgba(255, 255, 255, 0.3) !important;
+            transform: translate(-50%, -50%) scale(0.95) !important;
+        }
+        #btn-menu-ctrl:not(.is-ghost):active {
+            transform: translate(-50%, -50%) scale(0.95) !important;
+            background: #444 !important;
+        }
+
+        /* --- 顶部菜单栏容器 (核心修改：允许换行) --- */
+        #menu-bar {
+            position: fixed; top: 15px; left: 50%; transform: translateX(-50%);
+            z-index: 10000;
+            display: flex; 
+            gap: 6px; 
+            align-items: center; 
+            
+            /* 【核心修改】：改为 wrap (允许换行) */
+            flex-wrap: wrap; 
+            
+            /* 【核心修改】：限制宽度，确保在手机竖屏时会自动折行 */
+            width: 95%; 
+            max-width: 800px; 
+            justify-content: center;
+
+            opacity: 0; visibility: hidden;
+            /* 修改动画初始位置，避免多行时动画太突兀 */
+            transform: translateX(-50%) translateY(-10px); 
+            transition: all 0.3s ease; 
+            pointer-events: none;
+        }
+
+        #menu-bar.active {
+            opacity: 1; visibility: visible;
+            transform: translateX(-50%) translateY(0); pointer-events: auto;
+        }
+
+        /* --- 虚拟手柄与按钮通用样式 --- */
+        .v-btn {
+            display: flex; align-items: center; justify-content: center; 
+            user-select: none; touch-action: none; box-sizing: border-box; 
+            transition: transform 0.1s, background 0.1s;
+        }
+
+        /* 菜单按钮样式 */
+        .v-rect-s { 
+            width: auto; min-width: 48px; height: 36px; padding: 0 12px;
+            background: #2b2b2b; 
+            color: #eee;
+            border: 1px solid rgba(255,255,255,0.15);
+            border-radius: 6px; 
+            font-size: 13px; 
+            white-space: nowrap;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.5);
+            /* 防止按钮本身被压缩 */
+            flex-shrink: 0; 
+            margin-bottom: 4px; /* 多行显示时，增加一点行间距 */
+        }
+
+        #btn-profile-label {
+            max-width: 140px; overflow: hidden; text-overflow: ellipsis;
+            background: #333;
+            color: #ccc;
+            border: 1px solid rgba(255,255,255,0.2); 
+            text-align: center;
+        }
+
+        /* 游戏按键样式 */
+        .game-key {
+            position: fixed !important; z-index: 9999 !important;
+            transform: translate(-50%, -50%);
+            background: rgba(45, 45, 50, 0.8); color: white;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+
+        .game-key.stealth-mode {
+            opacity: 0 !important; pointer-events: auto; 
+            background: transparent !important; border: none !important; color: transparent !important;
+        }
+        .game-key.stealth-mode:active { background: rgba(255,255,255,0.1) !important; }
+        
+        .game-key:not(.stealth-mode):active, 
+        .game-key:not(.stealth-mode).is-active {
+             transform: translate(-50%, -50%) scale(0.95) !important;
+             background: rgba(80, 80, 90, 0.9);
+        }
+        
+        #menu-bar .v-btn:active { transform: scale(0.95); background: #444; }
+
+        .v-rect { border-radius: 10px; }
+        .v-circle { border-radius: 50%; }
+        .is-hidden { display: none !important; }
+        
+        body.is-editing::before {
+            content: ''; position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none;
+            background-image: linear-gradient(rgba(255, 255, 255, 0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.1) 1px, transparent 1px);
+            background-size: 10% 10%;
+        }
+        .edit-mode {
+            background: rgba(255, 193, 7, 0.5) !important; cursor: pointer;
+            outline: 2px dashed #ffff00 !important; outline-offset: -2px !important;
+            opacity: 1 !important;
+        }
+        .edit-mode::after {
+            content: attr(data-pos);
+            position: absolute; bottom: -20px; left: 50%; transform: translateX(-50%);
+            text-align: center; font-size: 9px; color: yellow; pointer-events: none; text-shadow: 1px 1px 0 #000;
+            white-space: nowrap;
+        }
+        
+        .ruffle-fs-mode { position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 1 !important; background: black !important; margin: 0 !important; }
+        
+        /* Modal UI */
+        .g-toast { position: fixed; top: 10%; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.8); color: #0f0; padding: 8px 16px; border-radius: 4px; font-size: 14px; z-index: 20000; pointer-events: none; transition: opacity 0.3s; opacity: 0; }
+        .g-toast.show { opacity: 1; }
+        .g-modal-mask { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); z-index: 19999; display: flex; justify-content: center; align-items: center; }
+        .g-modal { background: #222; border: 1px solid #555; border-radius: 8px; padding: 15px; width: 280px; color: white; font-family: sans-serif; box-shadow: 0 5px 15px rgba(0,0,0,0.5); }
+        .g-modal h3 { margin: 0 0 10px 0; font-size: 16px; text-align: center; color: #ffeb3b; }
+        .g-form-group { margin-bottom: 10px; display:flex; align-items:center; justify-content: space-between; }
+        .g-form-group label { font-size: 12px; color: #aaa; width: 35%; }
+        .g-form-group input, .g-form-group select { width: 60%; background: #333; border: 1px solid #444; color: white; padding: 5px; border-radius: 4px; box-sizing: border-box; font-size: 14px; }
+        .g-btns { display: flex; justify-content: space-between; margin-top: 15px; }
+        .g-btn { border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; color: white; font-size: 12px; }
+        .g-btn-save { background: #28a745; }
+        .g-btn-cancel { background: #666; }
+        .g-btn-del { background: #dc3545; }
+    </style>
+</head>
+<body>
+
+    <input type="file" id="file-input" accept=".swf">
+    <div id="menu-bar"></div>
+    <div id="game-container">
+        <div class="intro-text">
+            点击 <b>[菜单]</b> -> <b>[📂 载入]</b><br><br>
+            <small style="color:#555">
+                长按菜单键 -> 隐身<br>
+                点击隐身处 -> 开启菜单
+            </small>
+        </div>
+    </div>
+
+    <script>
+        const fileInput = document.getElementById('file-input');
+        const menuBar = document.getElementById('menu-bar');
+        const container = document.getElementById('game-container');
+        let currentFileUrl = null;
+
+        fileInput.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            if (currentFileUrl) URL.revokeObjectURL(currentFileUrl);
+            currentFileUrl = URL.createObjectURL(file);
+            container.innerHTML = '';
+            const embed = document.createElement('embed');
+            embed.src = currentFileUrl;
+            embed.type = 'application/x-shockwave-flash';
+            embed.width = '100%'; embed.height = '100%';
+            embed.setAttribute('wmode', 'direct');
+            container.appendChild(embed);
+            document.title = file.name.replace('.swf', '');
+        });
+
+        // ==========================================
+        // 虚拟手柄逻辑 (无功能变动)
+        // ==========================================
+        (function() {
+            'use strict';
+
+            const GM_setValue = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+            const GM_getValue = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch(e) { return d; } };
+
+            const STORAGE_KEY_DATA = "ruffle_v67_data"; 
+            const STORAGE_KEY_CURR = "ruffle_v67_curr";
+            const STORAGE_KEY_MENU_POS = "ruffle_v67_menu_pos";
+
+            const INPUT_MAP = {
+                'ARROWUP': 38, 'ARROWDOWN': 40, 'ARROWLEFT': 37, 'ARROWRIGHT': 39,
+                'UP': 38, 'DOWN': 40, 'LEFT': 37, 'RIGHT': 39,
+                'SPACE': 32, 'ENTER': 13, 'ESCAPE': 27, 'ESC': 27,
+                'SHIFT': 16, 'CONTROL': 17, 'CTRL': 17, 'ALT': 18, 'TAB': 9,
+                'W': 87, 'A': 65, 'S': 83, 'D': 68,
+                'J': 74, 'K': 75, 'L': 76, 'I': 73, 'U': 85, 'O': 79,
+                '上': 38, '下': 40, '左': 37, '右': 39, '空格': 32, '回车': 13
+            };
+
+            function getEventKey(code) {
+                if (code === 32) return " "; if (code === 13) return "Enter"; if (code === 27) return "Escape";
+                if (code === 37) return "ArrowLeft"; if (code === 38) return "ArrowUp"; if (code === 39) return "ArrowRight"; if (code === 40) return "ArrowDown";
+                if (code >= 65 && code <= 90) return String.fromCharCode(code).toLowerCase();
+                if (code >= 48 && code <= 57) return String.fromCharCode(code);
+                return String.fromCharCode(code);
+            }
+
+            function getEventCode(code) {
+                if (code === 32) return "Space"; if (code === 13) return "Enter"; if (code === 27) return "Escape";
+                if (code === 37) return "ArrowLeft"; if (code === 38) return "ArrowUp"; if (code === 39) return "ArrowRight"; if (code === 40) return "ArrowDown";
+                if (code >= 65 && code <= 90) return "Key" + String.fromCharCode(code);
+                if (code >= 48 && code <= 57) return "Digit" + String.fromCharCode(code);
+                return getEventKey(code);
+            }
+
+            function getDisplayKeyName(code) {
+                if (code === 32) return "空格";
+                return getEventCode(code).replace("Key", "").replace("Arrow", "").replace("Digit", "");
+            }
+
+            function resolveKeyCode(input) {
+                if (!input) return null;
+                const upper = input.toUpperCase().trim();
+                if (/^\d+$/.test(upper)) return parseInt(upper);
+                if (INPUT_MAP[upper]) return INPUT_MAP[upper];
+                if (upper.length === 1) return upper.charCodeAt(0);
+                return null;
+            }
+
+            function triggerKey(type, code) {
+                if (isEditing) return;
+                const event = new KeyboardEvent(type, {
+                    key: getEventKey(code), code: getEventCode(code), keyCode: code, which: code, bubbles: true, cancelable: true, composed: true, view: window
+                });
+                document.dispatchEvent(event);
+            }
+
+            const defaultLayout = [
+                { id: 'k_left',  label: '左', x: 8,  y: 75, code: 37, shape: 'rect', width: 70, height: 70 },
+                { id: 'k_right', label: '右', x: 24, y: 75, code: 39, shape: 'rect', width: 70, height: 70 },
+                { id: 'k_up',    label: '上', x: 16, y: 60, code: 38, shape: 'rect', width: 70, height: 70 },
+                { id: 'k_down',  label: '下', x: 16, y: 88, code: 40, shape: 'rect', width: 70, height: 70 },
+                { id: 'k_space', label: '空格', x: 85, y: 75, code: 32, shape: 'circle', width: 90, height: 90 }
+            ];
+
+            let allProfiles = GM_getValue(STORAGE_KEY_DATA, { "默认配置": defaultLayout });
+            let currentProfileName = GM_getValue(STORAGE_KEY_CURR, "默认配置");
+
+            if (!allProfiles[currentProfileName]) { currentProfileName = Object.keys(allProfiles)[0]; GM_setValue(STORAGE_KEY_CURR, currentProfileName); }
+            let activeKeys = allProfiles[currentProfileName];
+            let isEditing = false;
+            let keysVisible = false;
+            let menuExpanded = false;
+            let isStealth = false;
+
+            function showToast(msg) {
+                let toast = document.querySelector('.g-toast');
+                if (!toast) { toast = document.createElement('div'); toast.className = 'g-toast'; document.body.appendChild(toast); }
+                toast.innerText = msg; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 2000);
+            }
+            function closeAllModals() { document.querySelectorAll('.g-modal-mask').forEach(el => el.remove()); }
+            function showConfirm(msg, onYes) {
+                closeAllModals(); const mask = document.createElement('div'); mask.className = 'g-modal-mask';
+                mask.innerHTML = `<div class="g-modal" style="text-align:center;"><h3>⚠️ 确认</h3><div style="margin:15px 0; font-size:14px;">${msg}</div><div class="g-btns"><button class="g-btn g-btn-cancel" id="m-no">取消</button><button class="g-btn g-btn-del" id="m-yes">确定</button></div></div>`;
+                document.body.appendChild(mask); document.getElementById('m-no').onclick = closeAllModals;
+                document.getElementById('m-yes').onclick = () => { closeAllModals(); onYes(); };
+            }
+            
+            function makeDraggable(el, onDragEnd) {
+                let isDragging = false, hasMoved = false;
+                el.addEventListener('touchmove', (e) => { 
+                    e.preventDefault(); isDragging = true; hasMoved = true; 
+                    const t = e.touches[0]; 
+                    const xPct = (t.clientX / window.innerWidth * 100);
+                    const yPct = (t.clientY / window.innerHeight * 100);
+                    el.style.left = xPct + '%'; el.style.top = yPct + '%';
+                }, {passive:false});
+                el.addEventListener('touchend', () => { if(isDragging) { isDragging = false; if(onDragEnd) onDragEnd({left:el.style.left, top:el.style.top}); setTimeout(()=>hasMoved=false,50); }});
+                return () => hasMoved;
+            }
+
+            function normalizeConfig(cfg) {
+                if (!cfg.width) { const isCircle = cfg.shape === 'circle'; cfg.width = isCircle ? 80 : 65; cfg.height = isCircle ? 80 : 50; }
+                if (cfg.x > 100) cfg.x = (cfg.x / window.innerWidth * 100).toFixed(1);
+                if (cfg.y > 100) cfg.y = (cfg.y / window.innerHeight * 100).toFixed(1);
+                return cfg;
+            }
+
+            function applyBtnStyle(div, cfg) {
+                const isCircle = cfg.shape === 'circle';
+                div.classList.remove('v-rect', 'v-circle');
+                div.classList.add(isCircle ? 'v-circle' : 'v-rect');
+                div.style.width = cfg.width + 'px'; div.style.height = cfg.height + 'px';
+                div.style.fontSize = Math.min(cfg.width, cfg.height) * 0.3 + 'px';
+                div.style.borderRadius = isCircle ? '50%' : '10px';
+                if (isEditing) div.setAttribute('data-pos', `X${Math.round(cfg.x)}% Y${Math.round(cfg.y)}%`);
+            }
+
+            function saveAll() {
+                const newConfigs = [];
+                document.querySelectorAll('.game-key').forEach(btn => {
+                    const isCircle = btn.classList.contains('v-circle');
+                    newConfigs.push({
+                        id: btn.dataset.id, label: btn.innerText, code: parseInt(btn.dataset.code),
+                        x: parseFloat(btn.style.left), y: parseFloat(btn.style.top),
+                        shape: isCircle ? 'circle' : 'rect',
+                        width: parseFloat(btn.style.width), height: parseFloat(btn.style.height)
+                    });
+                });
+                activeKeys = newConfigs;
+                allProfiles[currentProfileName] = activeKeys;
+                GM_setValue(STORAGE_KEY_DATA, allProfiles);
+            }
+
+            function openKeyEditModal(btn) {
+                closeAllModals(); 
+                const mask = document.createElement('div'); mask.className = 'g-modal-mask';
+                const isCircle = btn.classList.contains('v-circle');
+                const cfg = {
+                    label: btn.innerText, code: parseInt(btn.dataset.code),
+                    x: parseFloat(btn.style.left), y: parseFloat(btn.style.top),
+                    width: parseFloat(btn.style.width), height: parseFloat(btn.style.height),
+                    shape: isCircle ? 'circle' : 'rect'
+                };
+                const shapeVal = (cfg.shape === 'rect') ? '2' : '1'; 
+
+                mask.innerHTML = `
+                    <div class="g-modal">
+                        <h3>编辑按键</h3>
+                        <div class="g-form-group"><label>名字</label><input type="text" id="m-label" value="${cfg.label}"></div>
+                        <div class="g-form-group"><label>功能</label><input type="text" id="m-code" value="${getDisplayKeyName(cfg.code)}"></div>
+                        <div class="g-form-group"><label>中心 X%</label><input type="number" id="m-x" value="${cfg.x}"></div>
+                        <div class="g-form-group"><label>中心 Y%</label><input type="number" id="m-y" value="${cfg.y}"></div>
+                        <div class="g-form-group"><label>宽度 (px)</label><input type="number" id="m-w" value="${cfg.width}"></div>
+                        <div class="g-form-group"><label>高度 (px)</label><input type="number" id="m-h" value="${cfg.height}"></div>
+                        <div class="g-form-group"><label>形状</label><select id="m-shape"><option value="1" ${shapeVal==='1'?'selected':''}>圆 (Circle)</option><option value="2" ${shapeVal==='2'?'selected':''}>方 (Rect)</option></select></div>
+                        <div class="g-btns"><button class="g-btn g-btn-del" id="m-btn-del">删除</button><div><button class="g-btn g-btn-cancel" id="m-btn-cancel">取消</button><button class="g-btn g-btn-save" id="m-btn-save">确定</button></div></div>
+                    </div>`;
+                document.body.appendChild(mask);
+                document.getElementById('m-btn-cancel').onclick = closeAllModals;
+                document.getElementById('m-btn-del').onclick = () => { closeAllModals(); showConfirm("删除此键？", () => { btn.remove(); saveAll(); }); };
+                document.getElementById('m-btn-save').onclick = () => {
+                    const lbl = document.getElementById('m-label').value;
+                    const codeStr = document.getElementById('m-code').value;
+                    const finalCode = resolveKeyCode(codeStr);
+                    if (!finalCode) { showToast("❌ 功能键无法识别"); return; }
+                    cfg.label = lbl; cfg.code = finalCode;
+                    cfg.x = parseFloat(document.getElementById('m-x').value);
+                    cfg.y = parseFloat(document.getElementById('m-y').value);
+                    cfg.width = parseFloat(document.getElementById('m-w').value);
+                    cfg.height = parseFloat(document.getElementById('m-h').value);
+                    cfg.shape = (document.getElementById('m-shape').value === '1') ? 'circle' : 'rect';
+                    btn.innerText = lbl; btn.dataset.code = finalCode; 
+                    btn.style.left = cfg.x + '%'; btn.style.top = cfg.y + '%';
+                    applyBtnStyle(btn, cfg);
+                    closeAllModals(); saveAll(); showToast("✅ 修改已应用");
+                };
+            }
+
+            function openIOModal(mode) {
+                closeAllModals(); saveAll(); const mask = document.createElement('div'); mask.className = 'g-modal-mask';
+                let val = mode === 'export' ? btoa(encodeURIComponent(JSON.stringify(activeKeys))) : "";
+                mask.innerHTML = `<div class="g-modal" style="width: 320px;"><h3>${mode==='export'?'导出':'导入'}</h3><div style="margin-bottom:10px;"><textarea id="m-io-text" rows="5" style="width:100%;font-family:monospace;">${val}</textarea></div><div class="g-btns"><button class="g-btn g-btn-cancel" id="m-io-cancel">关闭</button><button class="g-btn g-btn-save" id="m-io-ok">${mode==='export'?'复制':'导入'}</button></div></div>`;
+                document.body.appendChild(mask);
+                document.getElementById('m-io-cancel').onclick = closeAllModals;
+                document.getElementById('m-io-ok').onclick = () => {
+                    const txt = document.getElementById('m-io-text');
+                    if (mode === 'export') { txt.select(); document.execCommand('copy'); showToast("✅ 已复制"); closeAllModals(); }
+                    else { try { const data = JSON.parse(decodeURIComponent(atob(txt.value.trim()))); GM_setValue(STORAGE_KEY_DATA, { ...allProfiles, [currentProfileName]: data }); location.reload(); } catch(e) { showToast("❌ 代码无效"); } }
+                };
+            }
+
+            function openProfileModal() {
+                closeAllModals(); saveAll(); const mask = document.createElement('div'); mask.className = 'g-modal-mask';
+                let html = `<div class="g-modal"><h3>切换方案</h3><div style="max-height:200px;overflow-y:auto;">`;
+                Object.keys(allProfiles).forEach(name => { const isCurr = name === currentProfileName; html += `<div style="padding:5px; border-bottom:1px solid #444; cursor:pointer; color:${isCurr?'#0f0':'#fff'}" data-name="${name}" class="p-item">${isCurr?'▶ ':''}${name}</div>`; });
+                html += `</div><div style="margin-top:10px; border-top:1px solid #555; padding-top:5px; display:flex;"><input type="text" id="m-new-p" placeholder="新方案名..." style="width:70%"><button id="m-add-p" class="g-btn g-btn-save" style="width:25%;margin-left:5px;">+</button></div><div class="g-btns"><button class="g-btn g-btn-cancel" id="m-p-close">关闭</button></div></div>`;
+                mask.innerHTML = html; document.body.appendChild(mask);
+                document.getElementById('m-p-close').onclick = closeAllModals;
+                document.querySelectorAll('.p-item').forEach(item => { item.onclick = () => { saveAll(); const name = item.dataset.name; currentProfileName = name; activeKeys = allProfiles[name]; GM_setValue(STORAGE_KEY_CURR, name); document.querySelectorAll('.game-key').forEach(el => el.remove()); activeKeys.forEach(cfg => createKeyElement(normalizeConfig(cfg))); showToast(`已切换: ${name}`); closeAllModals(); updateProfileLabel(); }; });
+                document.getElementById('m-add-p').onclick = () => { const newName = document.getElementById('m-new-p').value.trim(); if (newName) { saveAll(); if (!allProfiles[newName]) { allProfiles[newName] = JSON.parse(JSON.stringify(activeKeys)); GM_setValue(STORAGE_KEY_DATA, allProfiles); } currentProfileName = newName; GM_setValue(STORAGE_KEY_CURR, newName); document.querySelectorAll('.game-key').forEach(el => el.remove()); activeKeys.forEach(cfg => createKeyElement(normalizeConfig(cfg))); showToast(`创建: ${newName}`); closeAllModals(); updateProfileLabel(); } };
+            }
+
+            function updateProfileLabel() { const el = document.getElementById('btn-profile-label'); if (el) el.innerText = `当前: ${currentProfileName}`; }
+            function updateEditBtnLabel() { const el = document.getElementById('btn-edit-toggle'); if (el) el.innerText = isEditing ? '完成' : '编辑'; }
+
+            function createKeyElement(cfg) {
+                cfg = normalizeConfig(cfg);
+                const div = document.createElement('div');
+                div.className = `v-btn game-key ${keysVisible ? '' : 'is-hidden'} ${isStealth ? 'stealth-mode' : ''}`;
+                div.dataset.id = cfg.id; div.dataset.code = cfg.code; div.innerText = cfg.label;
+                div.style.left = cfg.x + '%'; div.style.top = cfg.y + '%';
+                applyBtnStyle(div, cfg);
+                
+                div.addEventListener('touchmove', e => { 
+                    if (!isEditing) return; e.preventDefault(); 
+                    const t = e.touches[0]; 
+                    const xPct = (t.clientX / window.innerWidth * 100);
+                    const yPct = (t.clientY / window.innerHeight * 100);
+                    div.style.left = xPct + '%'; div.style.top = yPct + '%';
+                    div.setAttribute('data-pos', `X${Math.round(xPct)}% Y${Math.round(yPct)}%`);
+                }, {passive:false});
+                
+                div.addEventListener('touchstart', e => { if (isEditing) return; e.preventDefault(); div.classList.add('is-active'); triggerKey('keydown', parseInt(div.dataset.code)); }, {passive:false});
+                div.addEventListener('touchend', e => { if (isEditing) return; e.preventDefault(); div.classList.remove('is-active'); triggerKey('keyup', parseInt(div.dataset.code)); }, {passive:false});
+                div.addEventListener('click', () => { if (isEditing) openKeyEditModal(div); });
+                document.documentElement.appendChild(div);
+            }
+
+            const toggleStealth = () => {
+                isStealth = !isStealth;
+                const btn = document.getElementById('btn-stealth-toggle');
+                if (btn) {
+                    btn.innerText = isStealth ? '显示' : '👁️ 隐身';
+                    btn.style.color = isStealth ? '#bbb' : '#fff'; 
+                }
+                document.querySelectorAll('.game-key').forEach(el => el.classList.toggle('stealth-mode', isStealth));
+                showToast(isStealth ? "隐身模式: ON" : "隐身模式: OFF");
+            };
+
+            const toggleMenu = () => { 
+                menuExpanded = !menuExpanded;
+                const menuBar = document.getElementById('menu-bar');
+                if(menuExpanded) menuBar.classList.add('active'); else menuBar.classList.remove('active');
+                document.getElementById('btn-menu-ctrl').innerText = menuExpanded ? '收起' : '菜单'; 
+            };
+            
+            const toggleKeysVisible = () => { keysVisible = !keysVisible; document.querySelectorAll('.game-key').forEach(btn => btn.classList.toggle('is-hidden', !keysVisible)); document.getElementById('btn-main-toggle').innerText = keysVisible ? '关闭' : '开启'; };
+            
+            const toggleEdit = () => { 
+                isEditing = !isEditing; updateEditBtnLabel(); 
+                document.querySelectorAll('.game-key').forEach(btn => btn.classList.toggle('edit-mode', isEditing)); 
+                document.body.classList.toggle('is-editing', isEditing);
+                if (isEditing && isStealth) { toggleStealth(); showToast("编辑中：强制显示"); }
+                if (!isEditing) { saveAll(); showToast("✅ 配置已锁定"); } else { showToast("✏️ 请调整按键"); } 
+            };
+            
+            const toggleFullscreen = () => { const docEl = document.documentElement; const p = document.querySelector('ruffle-player, canvas, embed, object'); if (!document.fullscreenElement) { if (docEl.requestFullscreen) docEl.requestFullscreen(); if(p) p.classList.add('ruffle-fs-mode'); } else { if (document.exitFullscreen) document.exitFullscreen(); if(p) p.classList.remove('ruffle-fs-mode'); } };
+            function addNewKey() { const uniqueId = 'key_' + Date.now(); createKeyElement({ id: uniqueId, label: 'K', code: 90, x: 50, y: 50, shape: 'circle', width: 80, height: 80 }); if (!isEditing) { document.getElementById('btn-edit-toggle').click(); showToast("点击新键设置"); } }
+            function deleteProfile() { if (Object.keys(allProfiles).length <= 1) { showToast("无法删除最后一个方案"); return; } showConfirm(`⚠️ 确定删除 [${currentProfileName}]？`, () => { delete allProfiles[currentProfileName]; const first = Object.keys(allProfiles)[0]; currentProfileName = first; activeKeys = allProfiles[first]; GM_setValue(STORAGE_KEY_DATA, allProfiles); GM_setValue(STORAGE_KEY_CURR, first); document.querySelectorAll('.game-key').forEach(el => el.remove()); activeKeys.forEach(cfg => createKeyElement(normalizeConfig(cfg))); updateProfileLabel(); showToast("🗑️ 方案已删除"); }); }
+
+            // 1. 主菜单按钮
+            const mainBtn = document.createElement('div');
+            mainBtn.id = 'btn-menu-ctrl';
+            mainBtn.className = 'v-btn v-rect-s';
+            mainBtn.innerText = '菜单';
+            const savedMenuPos = GM_getValue(STORAGE_KEY_MENU_POS);
+            if (savedMenuPos) { mainBtn.style.left = savedMenuPos.left; mainBtn.style.top = savedMenuPos.top; } 
+            else { mainBtn.style.left = '8%'; mainBtn.style.top = '10%'; }
+            
+            let menuPressTimer;
+            mainBtn.addEventListener('touchstart', (e) => {
+                menuPressTimer = setTimeout(() => {
+                    if (mainBtn.classList.contains('is-ghost')) {
+                        mainBtn.classList.remove('is-ghost');
+                        showToast("菜单按钮: 已恢复");
+                    } else {
+                        mainBtn.classList.add('is-ghost');
+                        if(menuExpanded) toggleMenu(); 
+                        showToast("菜单按钮: 已隐身");
+                    }
+                }, 1500);
+            });
+            
+            mainBtn.addEventListener('touchend', () => clearTimeout(menuPressTimer));
+            mainBtn.addEventListener('touchmove', () => clearTimeout(menuPressTimer));
+
+            const checkMenuMoved = makeDraggable(mainBtn, (pos) => GM_setValue(STORAGE_KEY_MENU_POS, pos));
+            mainBtn.addEventListener('click', (e) => { 
+                if (!checkMenuMoved()) {
+                    toggleMenu(); 
+                }
+            });
+            document.documentElement.appendChild(mainBtn);
+
+            // 2. 菜单栏子按钮 (保持上一次调整的顺序)
+            const subMenu = [
+                { label: '📂 载入', action: () => fileInput.click() },
+                { id: 'btn-main-toggle', label: '开启', action: toggleKeysVisible },
+                { id: 'btn-stealth-toggle', label: '👁️ 隐身', action: toggleStealth },
+                { id: 'btn-profile-label', label: `当前: ${currentProfileName}`, class: 'profile-tag', action: openProfileModal },
+                { label: '全屏', action: toggleFullscreen },
+                { id: 'btn-edit-toggle', label: '编辑', action: toggleEdit },
+                { label: '+键', action: addNewKey },
+                { label: '导出', action: () => openIOModal('export') },
+                { label: '导入', action: () => openIOModal('import') },
+                { label: '删除', action: deleteProfile }
+            ];
+
+            const menuBar = document.getElementById('menu-bar');
+            subMenu.forEach(s => {
+                const div = document.createElement('div');
+                if(s.id) div.id = s.id;
+                div.className = `v-btn v-rect-s ${s.class||''}`;
+                div.innerText = s.label;
+                div.style.position = 'relative'; div.style.transform = 'none';
+                div.style.left = 'auto'; div.style.top = 'auto'; div.style.zIndex = 'auto';
+                div.onclick = s.action;
+                menuBar.appendChild(div);
+            });
+
+            activeKeys.forEach(cfg => createKeyElement(normalizeConfig(cfg)));
+        })();
+    </script>
+</body>
+</html>
