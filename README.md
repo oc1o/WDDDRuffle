@@ -11,7 +11,7 @@ Web端代码来自b站[一点典芝士](https://space.bilibili.com/629019850)
 
 [蓝奏云下载地址](https://1co.lanzouu.com/i3Je93le3e7i) 密码:467g
 
-也可以在release下载或者自行打包
+也可以在[release](https://github.com/oc1o/WDDDRuffle/releases/tag/v1.0)下载或者自行打包
 
 ## 开发工具
 
